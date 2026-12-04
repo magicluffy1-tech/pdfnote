@@ -137,6 +137,11 @@ ol.st{padding-left:18px;margin:6px 0;font-size:13px;line-height:1.7}
 code{background:#eef0f4;padding:1px 5px;border-radius:4px;font-size:12px;user-select:all}
 #cloud{font-size:12px;padding:4px 9px}
 #cloud.ok{color:#2f9e44;border-color:#b2dfbd}#cloud.err,#cloud.auth{color:#c92a2a;border-color:#f3b4b4}
+#syncbar{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:9000;display:flex;gap:10px;align-items:center;max-width:92vw;
+  background:#fff4f4;color:#8a1c1c;border:1px solid #f1b0b0;border-radius:12px;padding:8px 10px 8px 14px;font:600 14px "Pretendard",system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.18)}
+#syncbar.hide{display:none}#syncbar.auth{background:#fff8e6;color:#7a4b00;border-color:#f1d48a}
+#syncbar button{border:0;border-radius:8px;padding:7px 13px;font:700 14px inherit;font-family:inherit;cursor:pointer;background:#1F4D3A;color:#fff}
+#syncbar .x{background:transparent;color:inherit;opacity:.6;padding:4px 6px}
 
 .textLayer{position:absolute;top:0;right:0;bottom:0;left:0;overflow:hidden;line-height:1;pointer-events:none;user-select:text;-webkit-user-select:text;z-index:1;--scale-factor:1}
 .textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0}
@@ -443,7 +448,7 @@ body[data-dock=left] details.menu .pop,body[data-dock=right] details.menu .pop{p
         <button class="btn" id="pDel" style="color:#c92a2a">🗑 이 쪽 삭제 (끼운 쪽만)</button></div></details>
     </div>
     <div class="grp" style="margin-left:auto">
-      <label class="grp" style="font-size:12px;color:var(--sub);cursor:pointer" title="켜면 손가락은 스크롤만 하고 펜/마우스로만 필기합니다"><input type="checkbox" id="fingerScroll" checked>손가락=스크롤</label>
+      <label class="grp" style="font-size:12px;color:var(--sub);cursor:pointer" title="켜면 손가락·손바닥은 스크롤만 하고 펜/마우스로만 필기해요. 펜을 쓰는 동안(펜을 들고 1.5초까지)에는 손바닥 터치를 아예 무시해요"><input type="checkbox" id="fingerScroll" checked>펜으로만 쓰기</label>
       <button class="btn" id="bGrp" title="모둠 배치기 (반별 명단·기록)">👥 모둠</button>
       <button class="btn" id="bSim" title="단원별 PhET 시뮬레이션">🧪 시뮬</button>
       <button class="btn" id="bPick" title="오늘 수업 학년의 번호를 무작위로 뽑아 발표자 정하기">🎯 발표자 뽑기</button>
@@ -467,7 +472,7 @@ body[data-dock=left] details.menu .pop,body[data-dock=right] details.menu .pop{p
       <button class="btn" id="bSet" title="Drive 설정">⚙</button>
       <button class="btn" id="cloud" title="Google Drive 동기화 상태">☁ Drive 연결</button>
       <span id="status">열린 책 없음</span>
-      <span class="madeby mini" title="펼침 v48 · Made by Cho"><span class="av" aria-hidden="true">C</span><span class="nm">Cho <small style="opacity:.6;font-weight:400">v48</small></span></span>
+      <span class="madeby mini" title="펼침 v50 · Made by Cho"><span class="av" aria-hidden="true">C</span><span class="nm">Cho <small style="opacity:.6;font-weight:400">v50</small></span></span>
     </div>
   </div>
   <main>
@@ -562,6 +567,7 @@ body[data-dock=left] details.menu .pop,body[data-dock=right] details.menu .pop{p
   <button id="pkGo">🎯 번호 뽑기</button>
   <div id="pkHist"></div>
 </div>
+<div id="syncbar" class="hide" role="alert"><span id="sbMsg"></span><button id="sbGo"></button><button class="x" id="sbX" title="닫기">✕</button></div>
 <div id="toast"></div>
 
 <script type="text/plain" id="pdfworker">/**
@@ -3223,6 +3229,7 @@ function buildPages(){
     el.addEventListener('pointermove',e=>onMove(e,pg));
     el.addEventListener('pointerup',e=>onUp(e,pg));
     el.addEventListener('pointercancel',e=>onUp(e,pg));
+    el.addEventListener('lostpointercapture',e=>{if(cur&&cur.id===e.pointerId&&cur.pg===pg&&cur.kind!=='pan')onUp({pointerType:e.pointerType,pointerId:e.pointerId,type:'pointerup'},pg)});
     el.addEventListener('contextmenu',e=>e.preventDefault());
     renderTexts(pg);
     io.observe(el);
@@ -3238,6 +3245,16 @@ const capScale=(pg,s)=>{const a=pg.w*pg.h*s*s;return a>MAXPX?Math.sqrt(MAXPX/(pg
 const pxScale=pg=>capScale(pg,S.zoom*dpr());
 const pdfScale=pg=>capScale(pg,Math.max(S.zoom*dpr(),1.6)*(pg.rs||1));
 function ensure(pg){sizeAnn(pg);renderPdf(pg);if(S.tool==='select')buildText(pg)}
+/* 창을 다른 모니터(배율이 다른)로 옮기거나 브라우저 확대/축소를 바꾸면 화면 배율(dpr)이 달라짐 → 보이는 쪽을 다시 맞춰 그림 */
+let lastDpr=window.devicePixelRatio||1,dprTimer=null;
+function checkDpr(){
+  const d=window.devicePixelRatio||1;if(Math.abs(d-lastDpr)<.001)return;lastDpr=d;
+  for(const pg of S.pages){if(!pg.visible)continue;
+    pg.token++;if(pg.task){try{pg.task.cancel()}catch(e){}pg.task=null}pg.rendering=false;pg.rendered=false;pg.rs=1;pg.rsTry=0;
+    sizeAnn(pg);renderPdf(pg)}
+}
+window.addEventListener('resize',()=>{clearTimeout(dprTimer);dprTimer=setTimeout(checkDpr,200)});
+try{(function w(){const mq=matchMedia('(resolution: '+(window.devicePixelRatio||1)+'dppx)');const f=()=>{checkDpr();w()};if(mq.addEventListener)mq.addEventListener('change',f,{once:true})})()}catch(_){}
 function release(pg){
   pg.token++;if(pg.task){try{pg.task.cancel()}catch(e){}pg.task=null}
   pg.txtL.innerHTML='';pg.txtDone=false;pg.rendered=false;pg.pdfC.width=1;pg.pdfC.height=1;pg.annC.width=1;pg.annC.height=1;pg.liveC.width=1;pg.liveC.height=1;
@@ -3338,30 +3355,59 @@ function drawHl(ctx,a,s){
   if(pts.length>1){const l=pts[pts.length-1];ctx.lineTo(l[0]*s,l[1]*s)}
   ctx.stroke();ctx.restore();
 }
+const annScale=pg=>pg.annC.width>8?pg.annC.width/pg.w:pxScale(pg);
 function redrawAnn(pg){
   const c=pg.annC,ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);
-  const s=pxScale(pg);
+  const s=annScale(pg);
   for(const a of pg.annots)drawAnn(ctx,a,s);
 }
 let liveRaf=0;
+/* 펜 획은 새로 생긴 구간만 이어 그려서(전체를 매번 다시 그리지 않음) 긴 글씨나 확대 상태에서도 펜이 밀리지 않게 함 */
+function drawPenInc(ctx,cu,s){
+  const a=cu.ann,pts=a.pts;
+  ctx.save();ctx.strokeStyle=a.c;ctx.fillStyle=a.c;ctx.lineCap='round';ctx.lineJoin='round';
+  const wf=p=>Math.max(.4,a.w*(.35+1.3*p)*s);
+  if(cu.i===undefined){cu.i=1;cu.px=pts[0][0]*s;cu.py=pts[0][1]*s;
+    if(pts.length===1){ctx.beginPath();ctx.arc(cu.px,cu.py,wf(pts[0][2])/2,0,7);ctx.fill()}}
+  for(;cu.i<pts.length-1;cu.i++){
+    const i=cu.i,c=pts[i],n=pts[i+1],cx=c[0]*s,cy=c[1]*s,ex=(cx+n[0]*s)/2,ey=(cy+n[1]*s)/2;
+    ctx.lineWidth=wf((pts[i-1][2]+c[2])/2);
+    ctx.beginPath();ctx.moveTo(cu.px,cu.py);ctx.quadraticCurveTo(cx,cy,ex,ey);ctx.stroke();
+    cu.px=ex;cu.py=ey;
+  }
+  ctx.restore();
+}
 function scheduleLive(){
   if(liveRaf||!cur||cur.kind!=='stroke')return;
   liveRaf=requestAnimationFrame(()=>{liveRaf=0;if(!cur||cur.kind!=='stroke')return;
-    const c=cur.pg.liveC,ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);drawAnn(ctx,cur.ann,pxScale(cur.pg))})
+    const pg=cur.pg,c=pg.liveC,ctx=c.getContext('2d'),s=annScale(pg);
+    if(cur.ann.t==='pen'&&!cur.line){
+      if(cur.i!==undefined&&(cur.i>cur.ann.pts.length-1||cur.s!==s||cur.cw!==c.width)){ctx.clearRect(0,0,c.width,c.height);cur.i=undefined}
+      cur.s=s;cur.cw=c.width;drawPenInc(ctx,cur,s);
+    }else{ctx.clearRect(0,0,c.width,c.height);drawAnn(ctx,cur.ann,s)}
+  })
 }
 
 /* ---------- 포인터 입력 (마우스/펜/터치) ---------- */
-function pt(e,pg){
-  const r=pg.el.getBoundingClientRect();
+function pt(e,pg,r){
+  r=r||pg.el.getBoundingClientRect();
   const p=e.pointerType==='pen'?Math.max(.05,e.pressure||.5):.5;
-  return [+(((e.clientX-r.left)/S.zoom).toFixed(2)),+(((e.clientY-r.top)/S.zoom).toFixed(2)),+p.toFixed(3)];
+  /* 화면에 실제로 보이는 쪽 크기(r)를 기준으로 좌표를 계산: 확대 배율이나 화면 배율이 어긋나도 펜 끝 위치와 글씨가 어긋나지 않음 */
+  const kx=r.width>1?pg.w/r.width:1/S.zoom,ky=r.height>1?pg.h/r.height:1/S.zoom;
+  return [+(((e.clientX-r.left)*kx).toFixed(2)),+(((e.clientY-r.top)*ky).toFixed(2)),+p.toFixed(3)];
 }
+/* 손바닥 무시: 펜이 화면 가까이 있거나(호버) 방금 쓴 경우를 기록 */
+let penAt=0;
+['pointermove','pointerdown','pointerup'].forEach(t=>document.addEventListener(t,e=>{if(e.pointerType==='pen')penAt=Date.now()},{capture:true,passive:true}));
 function onDown(e,pg){
   if(e.target.closest('.tbox'))return;
   if(S.tool==='select')return;
-  if(cur)return;
+  if(cur){
+    /* 펜을 뗀 신호(pointerup)를 놓쳐서 '쓰는 중' 상태로 남은 경우: 새로 펜을 대면 먼저 끝내고 이어서 쓴다 */
+    if(e.pointerId===cur.id||e.pointerType!=='touch'||Date.now()-cur.t0>1500)endCur(); else return;
+  }
   if(e.pointerType==='pen')S.penDown=true;
-  else if(e.pointerType==='touch'&&S.penDown)return;
+  else if(e.pointerType==='touch'&&(S.penDown||Date.now()-penAt<1500)){e.preventDefault();return} // 펜을 쓰는 중·직후의 손바닥 터치는 무시
   if(e.pointerType==='mouse'&&e.button!==0&&e.button!==2)return;
   if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
   let tool=S.tool;
@@ -3371,13 +3417,15 @@ function onDown(e,pg){
   if(S.tool==='hand'||finger)tool='pan';
   e.preventDefault();
   try{pg.el.setPointerCapture(e.pointerId)}catch(_){}
-  if(tool==='pan'){cur={kind:'pan',pg,id:e.pointerId,sx:e.clientX,sy:e.clientY,st:viewer.scrollTop,sl:viewer.scrollLeft,moved:0};if(S.tool==='hand')pg.el.style.cursor='grabbing';return}
+  if(tool==='pan'){cur={kind:'pan',t0:Date.now(),pg,id:e.pointerId,sx:e.clientX,sy:e.clientY,st:viewer.scrollTop,sl:viewer.scrollLeft,moved:0};if(S.tool==='hand')pg.el.style.cursor='grabbing';return}
   if(tool==='text'){const p=pt(e,pg);createText(pg,p[0],p[1]);return}
-  if(tool==='eraser'){cur={kind:'erase',pg,id:e.pointerId,removed:[]};eraseAt(e,pg);return}
+  if(tool==='eraser'){cur={kind:'erase',t0:Date.now(),pg,id:e.pointerId,removed:[]};eraseAt(e,pg);return}
   const p=pt(e,pg);
   const ann={id:uid(),t:tool==='hl'?'hl':'pen',c:adjInk(S.color[tool],pg),w:S.width[tool],pts:[p],m:Date.now()};
-  cur={kind:'stroke',pg,id:e.pointerId,ann};scheduleLive();
+  cur={kind:'stroke',pg,id:e.pointerId,ann,t0:Date.now(),line:false};scheduleLive();
 }
+function endCur(){if(!cur)return;const c=cur;onUp({pointerType:'pen',pointerId:c.id,type:'pointerup'},c.pg);cur=null}
+window.addEventListener('blur',()=>{if(cur&&cur.kind==='stroke')endCur()});
 function onMove(e,pg){
   if(!cur||cur.id!==e.pointerId||cur.pg!==pg)return;
   if(cur.kind==='pan'){
@@ -3386,10 +3434,10 @@ function onMove(e,pg){
   if(cur.kind==='erase'){eraseAt(e,pg);return}
   if(cur.kind==='stroke'){
     const evs=e.getCoalescedEvents?e.getCoalescedEvents():[e];
-    const pts=cur.ann.pts;
+    const pts=cur.ann.pts,rc=pg.el.getBoundingClientRect();
     for(const ev of (evs.length?evs:[e])){
-      const p=pt(ev,pg),l=pts[pts.length-1];
-      if(e.shiftKey&&pts.length>=1){cur.ann.pts=pts.length>1?[pts[0],p]:[pts[0],p];continue}
+      const p=pt(ev,pg,rc),l=pts[pts.length-1];
+      if(e.shiftKey&&pts.length>=1){cur.line=true;cur.ann.pts=pts.length>1?[pts[0],p]:[pts[0],p];continue}
       if(Math.hypot(p[0]-l[0],p[1]-l[1])<.25/S.zoom*1.2)continue;
       pts.push(p);
     }
@@ -3412,7 +3460,7 @@ function onUp(e,pg){
     const lc=pg.liveC;lc.getContext('2d').clearRect(0,0,lc.width,lc.height);
     if(e.type==='pointercancel')return;
     pg.annots.push(c.ann);
-    drawAnn(pg.annC.getContext('2d'),c.ann,pxScale(pg));
+    drawAnn(pg.annC.getContext('2d'),c.ann,annScale(pg));
     pushUndo({type:'add',page:pg.num,ann:c.ann});markDirty();
   }
 }
@@ -3524,6 +3572,7 @@ function scheduleSave(){if(!S.pdf)return;S.dirty=true;clearTimeout(saveTimer);sa
 function collect(){const o={};for(const pg of S.pages)if(pg.annots.length)o[pg.key]=pg.annots;return o}
 async function saveNow(silent){
   if(!S.pdf||!S.id)return;clearTimeout(saveTimer);
+  if(cur&&cur.kind==='stroke'&&!silent){saveTimer=setTimeout(saveNow,500);return} // 쓰는 도중에는 저장을 잠깐 미룸(펜 끊김 방지)
   try{
     const prev=await DB.get('docs',S.id)||{};
     const cut=Date.now()-90*864e5;for(const k in S.tomb)if(S.tomb[k]<cut)delete S.tomb[k];
@@ -3720,8 +3769,30 @@ function setCloud(state,msg){
   G.state=state;const b=$('#cloud');
   const T={off:'☁ Drive 연결',auth:'☁ 다시 연결 필요',idle:'☁ 연결됨',pending:'☁ 대기 중',syncing:'☁ 동기화 중…',ok:'☁ 동기화됨 ✓',offline:'☁ 오프라인',err:'☁ 동기화 실패'};
   b.textContent=T[state]||state;b.className='btn '+(state==='ok'?'ok':state==='err'||state==='auth'?state:'');
+  if(state==='ok'){G.lastOk=Date.now();G.fails=0;lsSet('pdfnote.lastok',String(G.lastOk))}
+  if(state==='ok'||state==='idle'){const d=new Date(G.lastOk||+lsGet('pdfnote.lastok')||0);if(state==='ok')b.textContent='☁ 동기화됨 ✓ '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
   b.title=msg||({off:'Google Drive에 연결하면 어느 기기에서나 필기를 이어갈 수 있어요',ok:'Drive와 동기화됐어요. 클릭하면 지금 다시 동기화해요'}[state]||'Google Drive 동기화 상태');
+  if(state==='err'){G.fails=(G.fails||0)+1;clearTimeout(G.retryT);G.retryT=setTimeout(()=>{if(G.state==='err'){if(S.pdf)scheduleSync(10);scheduleCfgSync(10)}},Math.min(300000,20000*G.fails))} // 실패하면 점점 간격을 늘려 자동 재시도
+  updSyncBar(msg);
 }
+/* 동기화 실패·연결 끊김을 화면 위쪽 띠로 크게 알림 (작은 구름 버튼만으로는 놓치기 쉬움) */
+let sbHidden='';
+function updSyncBar(msg){
+  const bar=$('#syncbar');if(!bar)return;
+  let k='',t='',go='';
+  if(G.state==='auth'&&lsGet('pdfnote.drive')==='1'){k='auth';t='Google Drive 연결이 끊겼어요. 지금 쓰는 필기는 이 기기에만 저장돼요';go='다시 연결'}
+  else if(G.state==='err'){k='err';t='Drive에 올리지 못했어요'+(msg?' ('+String(msg).slice(0,60)+')':'')+' · 잠시 뒤 자동으로 다시 시도해요';go='지금 다시 시도'}
+  else if(G.cfgErr&&G.state!=='off'){k='err';t='반·명단·내 도구 설정을 Drive에 올리지 못했어요';go='지금 다시 시도'}
+  else if(G.imgErr&&G.state==='ok'){k='err';t='이미지 쪽 사진 '+G.imgErr+'개를 Drive에 올리지 못했어요. 다른 기기에서 안 보일 수 있어요';go='지금 다시 시도'}
+  if(!k||sbHidden===k+t){bar.classList.add('hide');return}
+  $('#sbMsg').textContent=t;$('#sbGo').textContent=go;bar.className=k;bar.dataset.k=k;
+}
+setTimeout(()=>{
+  $('#sbGo').onclick=async()=>{const k=$('#syncbar').dataset.k;$('#syncbar').classList.add('hide');
+    if(k==='auth'){if(await connect())toast('Drive에 다시 연결했어요',2200);return}
+    G.fails=0;G.cfgErr=false;G.imgErr=0;if(S.pdf)scheduleSync(10);scheduleCfgSync(10);};
+  $('#sbX').onclick=()=>{sbHidden=$('#syncbar').dataset.k+$('#sbMsg').textContent;$('#syncbar').classList.add('hide')};
+},0);
 function authErr(m){const e=new Error(m||'auth');e.auth=true;return e}
 function loadGsi(){return new Promise((res,rej)=>{
   if(window.google&&google.accounts&&google.accounts.oauth2)return res();
@@ -3883,6 +3954,7 @@ let syncing=false,syncTimer=null,syncAgain=false;
 function scheduleSync(ms=3500){if(!S.syncKey||!G.cid||G.state==='off')return;clearTimeout(syncTimer);syncTimer=setTimeout(syncDoc,ms)}
 async function syncDoc(){
   if(!S.pdf||!S.syncKey||!G.cid||G.state==='off')return;
+  if(cur&&cur.kind==='stroke'){scheduleSync(1200);return}
   if(!navigator.onLine){setCloud('offline');return}
   if(cur||(document.activeElement&&document.activeElement.tagName==='TEXTAREA')){scheduleSync(1500);return}
   if(syncing){syncAgain=true;return}
@@ -3917,7 +3989,7 @@ async function syncDoc(){
     }
     if(merged)S.remoteDirty=S.remoteDirty;
     await saveNow(true);
-    try{await syncImages()}catch(ie){console.warn('image sync',ie)}
+    G.imgErr=0;try{const n=await syncImages();if(typeof n==='number')G.imgErr=n}catch(ie){console.warn('image sync',ie);G.imgErr=G.imgErr||1}
     setCloud('ok');
   }catch(e){
     console.error(e);
@@ -4987,15 +5059,18 @@ async function downloadImg(id){
   await DB.put('imgs',rec,id);return rec;
 }
 async function syncImages(){
-  let got=false;
+  let got=false,fail=0;
   for(const id of imgIds()){
     if(imgRemote.has(id))continue;
-    const local=await DB.get('imgs',id),remote=await findImgFile(id);
-    if(!remote&&local)await uploadImg(id);
-    else if(remote&&!local){await downloadImg(id);got=true}
-    imgRemote.add(id);
+    try{ // 사진 한 장이 실패해도 나머지는 계속 올리고, 실패한 사진은 다음 동기화 때 다시 시도
+      const local=await DB.get('imgs',id),remote=await findImgFile(id);
+      if(!remote&&local)await uploadImg(id);
+      else if(remote&&!local){await downloadImg(id);got=true}
+      imgRemote.add(id);
+    }catch(e){if(e.auth)throw e;console.warn('img',id,e);fail++}
   }
   if(got)for(const pg of S.pages)if(pg.ins&&pg.ins.kind==='image'){pg.rendered=false;if(pg.visible)renderPdf(pg)}
+  return fail;
 }
 
 /* ---------- 칠판 노트(책 없이 시작) · 교과서 붙이기 · 학년/단원 선택 ---------- */
@@ -5478,27 +5553,54 @@ async function pushCfg(id){
   const mp=`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${body}\r\n--${b}--`;
   return await (await gapi(`${UP}/files?uploadType=multipart&fields=id,modifiedTime&supportsAllDrives=true`,{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body:mp})).json();
 }
+/* 설정 파일 비교용 요약: 반·도구·삭제기록·발표자뽑기 설정이 같은지 확인 */
+function cfgSig(o){
+  const so=x=>{const r={};Object.keys(x||{}).sort().forEach(k=>r[k]=x[k]);return r};
+  return JSON.stringify({c:(o.classes||[]).map(c=>c.id+':'+(c.m||0)).sort(),d:so(o.del),t:(o.tools||[]).map(t=>t.id+':'+(t.m||0)).sort(),td:so(o.tdel),p:(o.pk&&o.pk.m)||0});
+}
+let cfgAgain=false;
 async function syncCfg(){
-  if(!G.cid||G.state==='off'||!navigator.onLine||cfgSyncing)return;
+  if(!G.cid||G.state==='off'||!navigator.onLine)return;
+  if(cfgSyncing){cfgAgain=true;return} // 동기화 중에 바뀐 내용은 끝난 뒤 한 번 더 보냄
   cfgSyncing=true;
   try{
     const f=await findNotes(CFG_SYNC_KEY);
-    let changed=false;
+    let changed=false,remoteSig=null;
     if(f&&f.modifiedTime!==lsGet('pdfnote.cfgmod')){
       const data=await (await gapi(`${API}/files/${f.id}?alt=media&supportsAllDrives=true`)).json();
-      changed=mergeCfg(data);lsSet('pdfnote.cfgmod',f.modifiedTime);
+      remoteSig=cfgSig(data);changed=mergeCfg(data);lsSet('pdfnote.cfgmod',f.modifiedTime);
     }
+    cfgSave(); // 합쳐진 삭제 기록(tdel)도 항상 저장
     if(changed){
-      cfgSave();renderClassUi();grpSync();if(window.__homeTools)window.__homeTools();if(window.__pkRefresh)window.__pkRefresh();
+      renderClassUi();grpSync();if(window.__homeTools)window.__homeTools();if(window.__pkRefresh)window.__pkRefresh();
       if(S.pdf&&!CFG.classes.some(c=>c.id===S.cls))switchClass(CFG.active);
     }
-    if(!f||lsGet('pdfnote.cfgdirty')==='1'){
-      const r=await pushCfg(f&&f.id);lsSet('pdfnote.cfgmod',r.modifiedTime);lsSet('pdfnote.cfgdirty',null);
+    // 이 기기에 있는 정보(삭제 기록 등)가 서버 파일에 없으면 다시 올려서 다른 기기에도 퍼지게 함
+    const behind=remoteSig!==null&&remoteSig!==cfgSig(CFG);
+    if(!f||lsGet('pdfnote.cfgdirty')==='1'||behind){
+      lsSet('pdfnote.cfgdirty',null);
+      try{const r=await pushCfg(f&&f.id);lsSet('pdfnote.cfgmod',r.modifiedTime)}
+      catch(e){lsSet('pdfnote.cfgdirty','1');throw e}
     }
-  }catch(e){console.warn('cfg sync',e)}
-  finally{cfgSyncing=false}
+    if(G.cfgErr){G.cfgErr=false;updSyncBar()}
+  }catch(e){console.warn('cfg sync',e);if(e.auth)setCloud('auth',e.message);else if(navigator.onLine){G.cfgErr=true;updSyncBar();clearTimeout(G.cfgRetry);G.cfgRetry=setTimeout(()=>scheduleCfgSync(10),60000)}}
+  finally{cfgSyncing=false;if(cfgAgain){cfgAgain=false;scheduleCfgSync(800)}}
 }
 window.addEventListener('online',()=>scheduleCfgSync(800));
+/* ① 브라우저가 저장 공간을 정리할 때 필기를 지우지 않도록 '영구 저장'을 요청하고,
+      Drive에 연결하지 않은 기기는 하루 한 번 백업 안내 */
+(async()=>{
+  let ok=false;
+  try{if(navigator.storage&&navigator.storage.persist){ok=await navigator.storage.persisted();if(!ok)ok=await navigator.storage.persist()}}catch(_){}
+  G.persist=ok;
+  setTimeout(async()=>{
+    const today=new Date().toDateString();if(lsGet('pdfnote.bkwarn')===today)return;
+    let full=0;try{const e=await navigator.storage.estimate();full=e.quota?e.usage/e.quota:0}catch(_){}
+    const noDrive=lsGet('pdfnote.drive')!=='1';
+    if(full>.8){lsSet('pdfnote.bkwarn',today);toast('⚠ 이 기기의 저장 공간이 거의 찼어요('+Math.round(full*100)+'%). 안 쓰는 노트를 지우거나 Drive에 연결해 두세요',9000)}
+    else if(noDrive&&!ok){lsSet('pdfnote.bkwarn',today);toast('⚠ Drive에 연결되지 않은 기기예요. 브라우저가 저장 공간을 정리하면 필기가 지워질 수 있으니 [☁ Drive 연결]을 눌러 두세요',9000)}
+  },4000);
+})();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)scheduleCfgSync(500)});
 setInterval(()=>{if(!document.hidden)scheduleCfgSync(50)},60000);
 
@@ -5607,7 +5709,11 @@ showHome();
     if(c){c.tdel=c.tdel||{};for(const p of prev)if(!out.some(t=>t.id===p.id))c.tdel[p.id]=Date.now();c.tools=out;API_().touch()}
     try{localStorage.setItem(KEY,JSON.stringify(out))}catch(e){}
     if(window.__homeTools)window.__homeTools()}
-  (function(){const c=API_()&&API_().get();if(c&&!Array.isArray(c.tools)){c.tools=norm(legacy());API_().touch()}})();
+  /* 처음 쓰는 기기: 기본 도구만 있는 상태로 서버 목록을 덮어쓰지 않도록(다른 기기에서 지운 도구가 되살아나는 문제 방지), 직접 등록한 예전 목록이 있을 때만 올린다 */
+  (function(){const c=API_()&&API_().get();if(c&&!Array.isArray(c.tools)){
+    let raw=null;try{raw=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+    if(Array.isArray(raw)&&raw.some(t=>t&&t.u!==DEF[0].u)){c.tools=norm(raw);API_().touch()}
+  }})();
   function qrSvg(text){
     const q=qrcode(0,'M');q.addData(text);q.make();
     const n=q.getModuleCount(),m=4,N=n+m*2;let d='';
@@ -5661,6 +5767,31 @@ showHome();
   }
   window.__homeTools=homeTools;homeTools();
   window.__tools={load,showQR,qrSvg};
+})();
+</script>
+<script>
+/* 새 버전 알림: GitHub에 새 파일이 올라왔는데 이 기기가 예전 화면을 쓰고 있으면 알려 줌 */
+(function(){
+  if(!/^https?:/.test(location.protocol))return;
+  var mine=Date.parse(document.lastModified)||0;
+  function show(){
+    if(document.getElementById('newver'))return;
+    var d=document.createElement('div');d.id='newver';
+    d.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99999;background:#1F4D3A;color:#fff;padding:10px 16px;border-radius:12px;font:600 14px Pretendard,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.3);display:flex;gap:12px;align-items:center';
+    d.innerHTML='새 버전이 올라왔어요 <button style="border:0;border-radius:8px;padding:6px 12px;background:#f5b700;font-weight:700;cursor:pointer">새로고침</button><span style="cursor:pointer;opacity:.7">✕</span>';
+    d.querySelector('button').onclick=function(){location.reload()};
+    d.querySelector('span').onclick=function(){d.remove()};
+    document.body.appendChild(d);
+  }
+  function check(){
+    if(document.hidden||!navigator.onLine)return;
+    fetch(location.pathname+(location.search||''),{method:'HEAD',cache:'no-store'}).then(function(r){
+      var lm=Date.parse(r.headers.get('last-modified')||'')||0;
+      if(lm&&mine&&lm>mine+1000)show();
+    }).catch(function(){});
+  }
+  setTimeout(check,8000);setInterval(check,600000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)setTimeout(check,1500)});
 })();
 </script>
 </body>
